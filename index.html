@@ -631,6 +631,9 @@ header.top .judul span {
   padding: 0.4mm 0;
   vertical-align: top;
 }
+.kertas-bap .bap-kop td.pb-pek {
+  padding-right: 6mm; /* jarak dari kolom No PO SAP */
+}
 .kertas-bap .bap-tbl {
   margin-top: 3mm;
   font-size: 7.5pt;
@@ -1716,7 +1719,7 @@ body.terkunci > *:not(#loginGate):not(script):not(.qc-ukur) { display: none !imp
         <div class="bap-judul">BERITA ACARA PEKERJAAN SELESAI<br><span id="pbNoBaps">(NO BAPS)</span></div>
         <table class="bap-kop">
           <colgroup><col style="width:30mm"><col style="width:4mm"><col><col style="width:50mm"></colgroup>
-          <tr><td>Pekerjaan</td><td>:</td><td><b id="pbPekerjaan" class="kosong">__________</b></td><td>No PO SAP: <span id="pbPoSap" class="kosong">__________</span></td></tr>
+          <tr><td>Pekerjaan</td><td>:</td><td class="pb-pek" data-mr="340"><b id="pbPekerjaan" class="kosong">__________</b></td><td>No PO SAP: <span id="pbPoSap" class="kosong">__________</span></td></tr>
           <tr><td>No. SO</td><td>:</td><td colspan="2"><span id="pbNoSo" class="kosong">__________</span></td></tr>
           <tr><td>No. Perjanjian</td><td>:</td><td colspan="2"><span id="pbPerjanjian" class="kosong">__________</span></td></tr>
           <tr id="pbRowAmd1"><td>No. Amandemen I</td><td>:</td><td colspan="2"><span id="pbAmd1" class="kosong">__________</span></td></tr>
@@ -1757,7 +1760,7 @@ body.terkunci > *:not(#loginGate):not(script):not(.qc-ukur) { display: none !imp
     <div class="seksi">
       <h3>Data QC</h3>
       <div class="field"><label>Tanggal Quality Control</label><input type="date" id="qcTglQc"></div>
-      <div class="field"><label>Nomor PR</label><input type="text" id="qcNoPr"></div>
+      <div class="field"><label>Nomor PR </label><input type="text" id="qcNoPr" placeholder="no PR"><div class="sheet-status" id="sheetStatusQc"></div><select class="sheet-pilih" id="sheetPilihQc" hidden></select></div>
       <div class="field"><label>Nama Pekerjaan</label><input type="text" id="qcNamaPekerjaan"></div>
       <div class="field"><label>Nama Rekanan/Vendor</label><input type="text" id="qcRekanan"></div>
       <div class="field"><label>Nama POP</label><input type="text" id="qcPop"></div>
@@ -2265,6 +2268,20 @@ var JUDUL_HALAMAN = {
   history: 'History Dokumen',
   drive: 'Link Google Drive'
 };
+// Jarak ruang tanda tangan BAPS menyusut otomatis bila isian di atas panjang, supaya nama tidak menabrak catatan kecil di bawah
+function sesuaikanTtdBaps() {
+  var ttd = document.querySelector('.kertas-bap .bap-ttd'),
+    foot = document.querySelector('.kertas-bap .bap-foot');
+  if (!ttd || !foot || !ttd.offsetHeight) return;
+  var mm = 96 / 25.4,
+    normal = 28,
+    minim = 8,
+    celah = 5; // jarak aman ke catatan kecil (mm)
+  ttd.style.marginTop = normal + 'mm';
+  var lebih = ttd.offsetTop + ttd.offsetHeight + celah * mm - foot.offsetTop;
+  if (lebih > 0) ttd.style.marginTop = Math.max(minim, normal - lebih / mm) + 'mm';
+}
+window.addEventListener('beforeprint', sesuaikanTtdBaps);
 function bukaHalaman(id, tombol) {
   document.querySelectorAll('.halaman-utama').forEach(function (el) {
     el.classList.remove('aktif');
@@ -2883,6 +2900,7 @@ function perbaruiBaps() {
     localStorage.setItem('baps_form', JSON.stringify(d));
   } catch (e) {}
   perbaruiTombolKosong();
+  sesuaikanTtdBaps();
 }
 function muatBaps() {
   try {
@@ -3002,6 +3020,7 @@ function kosongkanQcLangsung() {
   qcRows = [];
   renderDaftarQc();
   resetEntryQc();
+  sheetReset('qc');
   perbaruiQc();
 }
 document.querySelectorAll('#qc .form-wrap input').forEach(function (el) {
@@ -3869,7 +3888,9 @@ var DOCX = (function () {
         for (var k = 0; k < sp; k++) w += widths[ci + k] || 0;
         var jc = o.jc ? o.jc[ci] : '';
         ci += sp;
-        cells += tc(para(runs(td, o.run), { line: o.line, jc: jc }), { w: w, span: sp, m: o.m });
+        var mm = o.m;
+        if (td.dataset && td.dataset.mr && mm) mm = [mm[0], mm[1], mm[2], mm[3] + +td.dataset.mr]; // jarak kanan tambahan
+        cells += tc(para(runs(td, o.run), { line: o.line, jc: jc }), { w: w, span: sp, m: mm });
       });
       rows += tr(cells);
     });
@@ -4876,8 +4897,8 @@ function initDrive() {
 var SHEET_ID = '15AkBc2T8fgxijwfSczZZg0Kqqhl9j5wDunkpID35gKU',
   SHEET_GID = '0';
 var sheetCache = {},
-  sheetData = { sppw: [], baps: [] },
-  sheetToken = { sppw: 0, baps: 0 },
+  sheetData = { sppw: [], baps: [], qc: [] },
+  sheetToken = { sppw: 0, baps: 0, qc: 0 },
   sheetSeq = 0;
 var BLN_SHEET = {
   jan: 1,
@@ -4939,14 +4960,34 @@ function normPa(x) {
     .replace(/\s+/g, '')
     .toLowerCase();
 }
-function cariSheet(pa) {
-  var kunci = normPa(pa);
-  if (sheetCache[kunci]) return Promise.resolve(sheetCache[kunci]);
+// Kolom PTL di spreadsheet: dikenali dari judul kolom (mengandung "PTL" / "Team Leader").
+// Kalau judulnya tidak terbaca, isi huruf kolomnya di sini, mis. 'H'.
+var SHEET_KOL_PTL = '',
+  sheetPtlIdx = -1;
+var sheetAll = null,
+  sheetAllWaktu = 0,
+  sheetTotal = 0;
+function kunciPa(x) {
+  // buang spasi, strip, titik, dst: hanya huruf & angka yang dibandingkan
+  return String(x || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+function cocokPa(sel, kunci) {
+  // sel bisa berisi satu nomor (kadang dengan spasi/strip) atau beberapa nomor sekaligus
+  if (kunciPa(sel) === kunci) return true;
+  return String(sel || '')
+    .split(/[\s,;\/|]+/)
+    .some(function (t) {
+      return kunciPa(t) === kunci;
+    });
+}
+// ambil seluruh baris sheet (tanpa filter di sisi Google, supaya pencocokan tidak bergantung format sel)
+function muatSheetSemua(lebar) {
   return new Promise(function (resolve, reject) {
     var cb = '__gv' + ++sheetSeq + '_' + Date.now(),
       sc = document.createElement('script'),
       waktu;
-    var q = "select C,D,E,I,K,L,M,N,O,R where lower(C) contains '" + kunci.replace(/['"\\]/g, '') + "'";
     function bersih() {
       clearTimeout(waktu);
       try {
@@ -4962,27 +5003,39 @@ function cariSheet(pa) {
         reject(new Error('respon spreadsheet tidak valid'));
         return;
       }
-      var hasil = (r.table.rows || [])
-        .map(function (b) {
-          var c = b.c || [];
-          return {
-            pa: teksSheet(c[0]),
-            customer: teksSheet(c[1]),
-            node: teksSheet(c[2]),
-            mitra: teksSheet(c[3]),
-            delivery: tglSheet(c[4]),
-            target: tglSheet(c[5]),
-            perp: tglSheet(c[6]),
-            testcom: tglSheet(c[7]),
-            submit: tglSheet(c[8]),
-            po: poSheet(c[9])
-          };
-        })
-        .filter(function (x) {
-          return normPa(x.pa) === kunci;
-        });
-      sheetCache[kunci] = hasil;
-      resolve(hasil);
+      if (lebar) {
+        sheetPtlIdx = -1;
+        if (SHEET_KOL_PTL) sheetPtlIdx = SHEET_KOL_PTL.toUpperCase().charCodeAt(0) - 65;
+        else
+          (r.table.cols || []).forEach(function (k, i) {
+            if (sheetPtlIdx < 0 && /\bptl\b|team\s*leader/i.test(k.label || '')) sheetPtlIdx = i;
+          });
+      }
+      var X = lebar ? [2, 3, 4, 8, 10, 11, 12, 13, 14, 17] : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]; // posisi kolom C,D,E,I,K,L,M,N,O,R
+      var rows = (r.table.rows || []).map(function (b) {
+        var cc = b.c || [],
+          c = X.map(function (i) {
+            return cc[i];
+          });
+        return {
+          semua: lebar ? cc.map(teksSheet) : null,
+          ptl: lebar && sheetPtlIdx >= 0 ? teksSheet(cc[sheetPtlIdx]) : '',
+          pa: teksSheet(c[0]),
+          customer: teksSheet(c[1]),
+          node: teksSheet(c[2]),
+          mitra: teksSheet(c[3]),
+          delivery: tglSheet(c[4]),
+          target: tglSheet(c[5]),
+          perp: tglSheet(c[6]),
+          testcom: tglSheet(c[7]),
+          submit: tglSheet(c[8]),
+          po: poSheet(c[9])
+        };
+      });
+      if (!lebar) sheetAll = rows;
+      sheetAllWaktu = Date.now();
+      sheetTotal = rows.length;
+      resolve(rows);
     };
     sc.onerror = function () {
       bersih();
@@ -4991,7 +5044,7 @@ function cariSheet(pa) {
     waktu = setTimeout(function () {
       bersih();
       reject(new Error('timeout'));
-    }, 15000);
+    }, 20000);
     sc.src =
       'https://docs.google.com/spreadsheets/d/' +
       SHEET_ID +
@@ -5000,15 +5053,37 @@ function cariSheet(pa) {
       '&tqx=' +
       encodeURIComponent('out:json;responseHandler:' + cb) +
       '&tq=' +
-      encodeURIComponent(q);
+      encodeURIComponent(lebar ? 'select *' : 'select C,D,E,I,K,L,M,N,O,R');
     document.head.appendChild(sc);
   });
 }
+function cariSheet(pa, cariSemuaKolom) {
+  var kunci = kunciPa(pa);
+  function saring(rows) {
+    return rows.filter(function (x) {
+      return cocokPa(x.pa, kunci);
+    });
+  }
+  // selalu ambil data terbaru dari spreadsheet, supaya isian/perubahan baru di sheet langsung terbaca
+  if (cariSemuaKolom)
+    // QC: baca semua kolom (butuh kolom PTL); cocokkan ke kolom PA dulu, kalau tidak ada baru ke kolom lain
+    return muatSheetSemua(true).then(function (rows) {
+      var h = saring(rows);
+      return h.length
+        ? h
+        : rows.filter(function (x) {
+            return x.semua.some(function (t) {
+              return cocokPa(t, kunci);
+            });
+          });
+    });
+  return muatSheetSemua().then(saring);
+}
 function pilihSheetEl(b) {
-  return document.getElementById(b === 'sppw' ? 'sheetPilihSppw' : 'sheetPilihBaps');
+  return document.getElementById({ sppw: 'sheetPilihSppw', baps: 'sheetPilihBaps', qc: 'sheetPilihQc' }[b]);
 }
 function statusSheet(b, teks, jenis) {
-  var e = document.getElementById(b === 'sppw' ? 'sheetStatusSppw' : 'sheetStatusBaps');
+  var e = document.getElementById({ sppw: 'sheetStatusSppw', baps: 'sheetStatusBaps', qc: 'sheetStatusQc' }[b]);
   e.textContent = teks;
   e.className = 'sheet-status ' + (jenis || '');
 }
@@ -5024,10 +5099,30 @@ function terapkanSheet(b, r) {
   var el = function (x) {
     return document.getElementById(x);
   };
+  if (b === 'qc') {
+    // Nama Pekerjaan = Aktivasi Link <customer D> <node E>; Rekanan = mitra (kolom I), otomatis ikut ke kolom tanda tangan
+    el('qcNamaPekerjaan').value = ['Aktivasi Link', r.customer, r.node].filter(Boolean).join(' ');
+    el('qcRekanan').value = r.mitra;
+    el('qcPelanggan').value = r.customer;
+    el('qcAlamat').value = r.node;
+    var kt = 'Nama Pekerjaan, Rekanan, Pelanggan, Alamat',
+      jq = 'ok',
+      tq = '';
+    if (sheetPtlIdx >= 0) {
+      el('qcPtl').value = r.ptl; // otomatis ikut ke kolom tanda tangan Project Team Leader
+      kt += ', PTL';
+    } else {
+      jq = 'warn';
+      tq = ' Kolom PTL tidak ditemukan di spreadsheet, isi PTL manual.';
+    }
+    perbaruiQc();
+    return { teks: '\u2713 Terisi dari spreadsheet: ' + kt + '.' + tq, jenis: jq };
+  }
   if (b === 'sppw') {
     el('linkDari').value = r.customer;
     el('linkKe').value = r.node;
-    var ket = 'Customer & Node',
+    el('tglPerpanjangan').value = r.perp; // kolom M spreadsheet (kosong kalau belum ada perpanjangan)
+    var ket = 'Customer & Node' + (r.perp ? ' & Tanggal Perpanjangan' : ''),
       jns = 'ok',
       tmb = '';
     if (r.mitra) {
@@ -5057,7 +5152,9 @@ function terapkanSheet(b, r) {
   el('bapsTgl4').value = r.submit;
   el('bapsTglPerp').value = r.perp;
   el('bapsPoSap').value = r.po;
-  var bagian = ['Tanggal I\u2013IV'],
+  // Pekerjaan = "Aktivasi Link <Customer / kolom D> <Node / kolom E>"
+  el('bapsPekerjaan').value = ['Aktivasi Link', r.customer, r.node].filter(Boolean).join(' ');
+  var bagian = ['Pekerjaan', 'Tanggal I\u2013IV'],
     jenis = 'ok',
     tambahan = '';
   if (r.perp) bagian.push('Perpanjangan Waktu');
@@ -5099,7 +5196,7 @@ function tampilHasilSheet(b, i) {
 function jalankanSheet(b, kunci) {
   var tok = ++sheetToken[b];
   statusSheet(b, 'Mencari di spreadsheet...', '');
-  cariSheet(kunci)
+  cariSheet(kunci, b === 'qc')
     .then(function (rows) {
       if (tok !== sheetToken[b]) return;
       var sel = pilihSheetEl(b);
@@ -5107,7 +5204,7 @@ function jalankanSheet(b, kunci) {
       if (!rows.length) {
         sel.hidden = true;
         sel.innerHTML = '';
-        statusSheet(b, 'Nomor tidak ditemukan di spreadsheet. Isi manual.', 'warn');
+        statusSheet(b, 'Nomor tidak ditemukan di spreadsheet (' + sheetTotal + ' baris terbaca). Isi manual.', 'warn');
         return;
       }
       sel.innerHTML = rows
@@ -5137,7 +5234,8 @@ function jalankanSheet(b, kunci) {
 function pasangSheet() {
   [
     ['sppw', 'noPa'],
-    ['baps', 'bapsNoSo']
+    ['baps', 'bapsNoSo'],
+    ['qc', 'qcNoPr']
   ].forEach(function (g) {
     var el = document.getElementById(g[1]),
       timer;
@@ -5169,6 +5267,7 @@ function pasangSheet() {
 }
 
 function hitungSkala() {
+  sesuaikanTtdBaps();
   var W = (210 * 96) / 25.4,
     H = (297 * 96) / 25.4; // ukuran A4 dalam px
   document.querySelectorAll('.kertas-area').forEach(function (area) {
