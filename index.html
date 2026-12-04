@@ -544,12 +544,15 @@ header.top .judul span {
   font-weight: bold;
 }
 .kertas .ttd .nama {
-  margin-top: 236px;
+  margin-top: 110px; /* ruang tanda tangan, dekat dengan jabatan */
   text-decoration: underline;
   font-weight: bold;
 }
 .kertas .kosong {
   color: #b7bdc7;
+}
+#sppw .kertas {
+  --kop-atas: 52mm; /* turun dari atas, karena kertas cetak sudah ada kop suratnya */
 }
 
 @media (max-width: 880px) {
@@ -4087,7 +4090,7 @@ var DOCX = (function () {
     body += para(runs(q('p.isi'), o), { after: 210, line: LINE, jc: 'both' });
     body += para(runs(q('.penutup'), o), { after: 540, line: LINE });
     body += para(runs(q('.ttd .jabatan'), Object.assign({ b: true }, o)), { line: LINE });
-    body += para(runs(q('.ttd .nama'), Object.assign({ b: true, u: true }, o)), { before: 840 + 9 * LINE, line: LINE });
+    body += para(runs(q('.ttd .nama'), Object.assign({ b: true, u: true }, o)), { before: 1650, line: LINE });
     return paket({
       body: body,
       font: 'Arial',
